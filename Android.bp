@@ -1,0 +1,12 @@
+// Resona for Android: the Resona sound engine as an audio effect (audio/)
+// and the Resona app (app/).
+package {
+    default_applicable_licenses: ["resona_license"],
+}
+
+license {
+    name: "resona_license",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-GPL-3.0-or-later"],
+    license_text: ["LICENSE"],
+}

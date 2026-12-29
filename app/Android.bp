@@ -1,0 +1,21 @@
+package {
+    default_applicable_licenses: ["resona_license"],
+}
+
+android_app {
+    name: "Resona",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    certificate: "platform",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    // Resona is the sound effect app; these would add their own effects to the mix
+    overrides: [
+        "AudioFX",
+        "MusicFX",
+    ],
+    optimize: {
+        enabled: false,
+    },
+}
