@@ -62,6 +62,9 @@ Leveler, Adaptive Loudness, 10-band EQ, correction EQ and a lookahead limiter.
 - Hardware: the screen shows the output, its formats, rates and channels, the
   mixer rate, the Bluetooth codec, and for USB DACs a Hi-Res switch that runs
   the mixer at the DAC's highest rate (Resona keeps working).
+- Clear speaker: a 165 Hz tone at full volume for 30 seconds on the built-in
+  speakers pushes dust and water out of the grille; the media volume goes
+  back afterwards, and it stops if headphones or Bluetooth take over.
 
 Tests: `make -C audio/tests` (limiter ceiling, garbage input, threads, CPU),
 `make -C audio/tests tsan`, `asan`, and `glue` (loads the library like the

@@ -469,6 +469,15 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
                         mCtl.isVolumeBoost(), (b, v) -> mCtl.setVolumeBoost(v)));
             }
         }
+        if (mCtl.device() == ResonaPresets.Device.SPEAKER && ClearSpeaker.speaker(this) != null) {
+            LinearLayout cs = row("Clear speaker", "");
+            TextView state = (TextView) cs.getChildAt(1);
+            state.setText(ClearSpeaker.running() ? "Stop" : "Start");
+            state.setTextColor(Theme.color(this, R.color.accent));
+            cs.setClickable(true);
+            cs.setOnClickListener(v -> clearSpeaker(state));
+            mHardware.addView(cs);
+        }
         if (out != null && ResonaHardware.bestMixer(am, out, false) != null) {
             mHardware.addView(toggle("Hi-Res output",
                     "Run the mixer at " + ResonaHardware.describe(ResonaHardware.bestMixer(am, out, false))
@@ -487,6 +496,27 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
                         else rebuild();
                     }));
         }
+    }
+
+    /** A tone that pushes dust and water out of the speaker, after a warning. */
+    private void clearSpeaker(TextView state) {
+        if (ClearSpeaker.running()) {
+            ClearSpeaker.stop();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Clear speaker")
+                .setMessage("Plays a low tone at full volume for " + ClearSpeaker.SECONDS
+                        + " seconds to push dust and water out of the speakers. Lay the tablet "
+                        + "with the speakers facing down on a cloth and keep it away from your "
+                        + "ears. The volume goes back afterwards.")
+                .setPositiveButton("Start", (d, w) -> {
+                    boolean ok = ClearSpeaker.start(this, left -> state.setText(
+                            left > 0 ? left + " s, tap to stop" : "Start"));
+                    if (!ok) state.setText("Disconnect headphones first");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private View effectCard(Fx fx) {
