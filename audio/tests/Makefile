@@ -2,9 +2,14 @@
 CFLAGS ?= -O2 -ffast-math -fno-finite-math-only
 override CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -pthread
 
-run: fx_test
+run: fx_test guard_test
 	./fx_test
-fx_test: fx_test.c ../effect/resona_fx.c ../effect/resona_fx.h ../resona/resona_dsp.c
+	./guard_test
+guard: guard_test
+	./guard_test
+guard_test: guard_test.c ../effect/resona_guard.c ../effect/resona_guard.h
+	$(CC) $(CFLAGS) -o $@ guard_test.c -lm
+fx_test: fx_test.c ../effect/resona_fx.c ../effect/resona_fx.h ../effect/resona_guard.c ../resona/resona_dsp.c
 	$(CC) $(CFLAGS) -o $@ fx_test.c ../effect/resona_fx.c -lm
 tsan:
 	$(MAKE) -B fx_test CFLAGS="-O1 -g -fsanitize=thread -Wno-error=tsan"

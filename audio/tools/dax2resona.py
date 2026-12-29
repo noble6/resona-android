@@ -3,14 +3,24 @@
 
     audio/tools/dax2resona.py vendor/etc/dolby/dax-default.xml > resona_speaker.json
 
-Phone and tablet makers calibrate their speakers in Dolby's DAX tuning file
-(the "audio optimizer" curve per endpoint and orientation). This reads those
-curves, nothing else, and fits peaking filters whose summed response matches
-them, so Resona plays the speakers with the factory calibration. Gains in the
-file are 1/16 dB.
+Phone and tablet makers calibrate their speakers in Dolby's DAX tuning file.
+This reads three things from it, all numbers about the speakers themselves:
+
+- the "audio optimizer" curve per orientation, fitted with peaking filters
+  whose summed response matches it (the factory calibration);
+- the "regulator" limits: per band, the level where the speakers start to
+  distort or buzz, and how far the regulator may pull a band down. Resona's
+  speaker guard uses them. The speakers are the same in any orientation, so
+  the tightest limit per band over all speaker tunings is kept;
+- the "volume max" boost per profile: how much louder the maker plays the
+  speakers at the top of the volume range, made safe by those limits.
+
+Gains and levels in the file are 1/16 dB.
 
 Output: {"tunings": {"speaker_landscape": {"orientation": "landscape",
           "preamp": dB, "sections": [[type, freq, gain, q], ...]}, ...},
+         "guard": [[freq, limit dB, range dB], ...],
+         "volmax_db": {"Music": dB, ...},
          "bass_src_high": Hz}
 type 1 is a peaking filter (resona_shm.h CORR_PK).
 """
@@ -58,10 +68,20 @@ def fit(freqs, target):
 
 def main():
     root = ET.parse(sys.argv[1]).getroot()
-    out = {"tunings": {}, "bass_src_high": None}
+    out = {"tunings": {}, "guard": [], "volmax_db": {}, "bass_src_high": None}
+    guard = {}
     for tu in root.iter("tuning"):
         if tu.get("endpoint_type") != "speaker":
             continue
+        if [e.get("value") for e in tu.iter("regulator-enable")][:1] == ["true"]:
+            for b in tu.iter("band_regulator"):
+                hi, lo = int(b.get("threshold_high")), int(b.get("threshold_low"))
+                if hi >= 0:
+                    continue  # no limit below full scale in this band
+                f = float(b.get("frequency"))
+                lim, rng = hi / 16.0, (hi - lo) / 16.0
+                if f not in guard or lim < guard[f][0]:
+                    guard[f] = (lim, rng)
         enabled = [e.get("value") for e in tu.iter("audio-optimizer-enable")]
         bands = [(float(b.get("frequency")),
                   (int(b.get("gain_left")) + int(b.get("gain_right"))) / 32.0)
@@ -80,6 +100,13 @@ def main():
         }
         for vb in tu.iter("virtual-bass-src-freqs"):
             out["bass_src_high"] = float(vb.get("frequency_high"))
+    out["guard"] = [[f, round(l, 2), round(r, 2)] for f, (l, r) in sorted(guard.items())]
+    for prof in root.iter("profile"):
+        for ep in prof.iter("endpoint_type"):
+            if ep.get("id") != "speaker":
+                continue
+            for v in ep.iter("volmax-boost"):
+                out["volmax_db"][prof.get("name")] = round(int(v.get("value")) / 16.0, 2)
     json.dump(out, sys.stdout, indent=1)
     sys.stdout.write("\n")
 

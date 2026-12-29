@@ -28,11 +28,28 @@ final class SpeakerTuning {
 
     final Curve landscape, portrait;
     final float bassHigh;
+    /** Speaker guard bands: frequency, limit dB, range dB; empty if none. */
+    final float[] guard;
+    /** The maker's volume max boost per Dolby profile name, dB. */
+    final java.util.Map<String, Float> volmax = new java.util.HashMap<>();
 
-    private SpeakerTuning(Curve landscape, Curve portrait, float bassHigh) {
+    private SpeakerTuning(Curve landscape, Curve portrait, float bassHigh, float[] guard) {
         this.landscape = landscape;
         this.portrait = portrait;
         this.bassHigh = bassHigh;
+        this.guard = guard;
+    }
+
+    /**
+     * The boost for a Resona profile: the maker's value for the same kind of
+     * listening, none for Pure and Night (untouched and quiet on purpose).
+     */
+    float volmaxFor(String profile) {
+        if ("Pure".equals(profile) || "Night".equals(profile)) return 0f;
+        String key = "Gaming".equals(profile) ? "Dynamic" : profile;
+        Float v = volmax.get(key);
+        if (v == null) v = volmax.get("Custom");
+        return v == null ? 0f : Math.max(0f, Math.min(6f, v));
     }
 
     Curve forOrientation(boolean isLandscape) {
@@ -71,7 +88,23 @@ final class SpeakerTuning {
                 if (o.equals("portrait") || (o.equals("any") && port == null)) port = c;
             }
             float bass = (float) root.optDouble("bass_src_high", 0);
-            return land == null && port == null ? null : new SpeakerTuning(land, port, bass);
+            JSONArray g = root.optJSONArray("guard");
+            int n = g == null ? 0 : Math.min(g.length(), 20);
+            float[] guard = new float[n * 3];
+            for (int i = 0; i < n; i++) {
+                JSONArray b = g.getJSONArray(i);
+                for (int k = 0; k < 3; k++) guard[i * 3 + k] = (float) b.getDouble(k);
+            }
+            if (land == null && port == null && n == 0) return null;
+            SpeakerTuning t = new SpeakerTuning(land, port, bass, guard);
+            JSONObject vm = root.optJSONObject("volmax_db");
+            if (vm != null) {
+                for (java.util.Iterator<String> it = vm.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    t.volmax.put(k, (float) vm.optDouble(k, 0));
+                }
+            }
+            return t;
         } catch (Exception e) {
             return null;
         }

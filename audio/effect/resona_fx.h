@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "../resona/resona_shm.h"
+#include "resona_guard.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,6 +36,14 @@ int resona_fx_set_param(resona_fx *fx, int index, float value);
 int resona_fx_set_params(resona_fx *fx, const float *values, unsigned count);
 float resona_fx_get_param(resona_fx *fx, int index);
 int resona_fx_set_correction(resona_fx *fx, const resona_corr_t *sections, unsigned count);
+/*
+ * Speaker guard (resona_guard.h): boost_db is the volume max boost at full
+ * volume; bands holds count triplets of frequency Hz, limit dB, range dB.
+ * count 0 and boost 0 turn it off.
+ */
+int resona_fx_set_guard(resona_fx *fx, float boost_db, const float *bands, unsigned count);
+/* Largest guard cut right now, dB (0 when idle). */
+float resona_fx_guard_db(resona_fx *fx);
 
 /*
  * Interleaved audio. Stereo is processed; any other layout passes through

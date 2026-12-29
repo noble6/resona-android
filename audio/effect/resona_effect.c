@@ -7,9 +7,12 @@
  *   0 .. P_COUNT-1   one engine parameter, float value (resona_shm.h order)
  *   RFX_PARAMS       all P_COUNT parameters at once, float[P_COUNT]
  *   RFX_CORRECTION   correction EQ, resona_corr_t[n] (n <= RESONA_NCORR)
+ *   RFX_GUARD        speaker guard, float[1 + 3n]: volume max boost dB, then
+ *                    n times (frequency Hz, limit dB, range dB), n <= 20
  *   RFX_VERSION      get: int32 RFX_API_VERSION, int32 P_COUNT
  *   RFX_METERS       get: float[RESONA_FX_NMETERS]
  *   RFX_SCOPE        get: float[2 * RESONA_FX_SCOPE], input then output
+ *   RFX_GUARD_DB     get: float, the largest speaker guard cut right now
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -24,15 +27,17 @@
 
 #include "resona_fx.h"
 
-#define RFX_API_VERSION 1
+#define RFX_API_VERSION 2
 #define RFX_MAX_CH 8
 #define RFX_SCRATCH_FRAMES 1024
 enum {
     RFX_PARAMS = 1000,
     RFX_CORRECTION = 1001,
+    RFX_GUARD = 1002,
     RFX_VERSION = 2000,
     RFX_METERS = 2001,
     RFX_SCOPE = 2002,
+    RFX_GUARD_DB = 2003,
 };
 
 /* Type and implementation UUIDs, also in audio_effects.xml and the app */
@@ -155,6 +160,14 @@ static int set_param(ResonaContext *ctx, effect_param_t *p, uint32_t size)
         memcpy(c, v, p->vsize);
         return resona_fx_set_correction(ctx->fx, c, n) ? -EINVAL : 0;
     }
+    if (key == RFX_GUARD) {
+        unsigned nf = p->vsize / sizeof(float);
+        if (p->vsize % sizeof(float) || nf < 1 || (nf - 1) % 3 || (nf - 1) / 3 > GUARD_MAX_BANDS)
+            return -EINVAL;
+        float g[1 + 3 * GUARD_MAX_BANDS];
+        memcpy(g, v, p->vsize);
+        return resona_fx_set_guard(ctx->fx, g[0], g + 1, (nf - 1) / 3) ? -EINVAL : 0;
+    }
     return -EINVAL;
 }
 
@@ -186,6 +199,12 @@ static int get_param(ResonaContext *ctx, int32_t key, void *v, uint32_t room)
         resona_fx_meters(ctx->fx, m);
         memcpy(v, m, sizeof m);
         return sizeof m;
+    }
+    if (key == RFX_GUARD_DB) {
+        if (room < 4) return -EINVAL;
+        float f = resona_fx_guard_db(ctx->fx);
+        memcpy(v, &f, 4);
+        return 4;
     }
     if (key == RFX_SCOPE) {
         static const uint32_t bytes = 2 * RESONA_FX_SCOPE * sizeof(float);

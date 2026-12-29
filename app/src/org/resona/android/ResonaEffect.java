@@ -23,9 +23,11 @@ final class ResonaEffect {
 
     static final int KEY_PARAMS = 1000;
     static final int KEY_CORRECTION = 1001;
+    static final int KEY_GUARD = 1002;
     static final int KEY_VERSION = 2000;
     static final int KEY_METERS = 2001;
     static final int KEY_SCOPE = 2002;
+    static final int KEY_GUARD_DB = 2003;
     static final int METERS = 18;
     static final int SCOPE = 1024;
 
@@ -127,6 +129,20 @@ final class ResonaEffect {
     /** Correction sections, 10 floats each: type freq gain q b0 b1 b2 a1 a2 pad. */
     boolean setCorrection(float[] sections) {
         return set(KEY_CORRECTION, floats(sections));
+    }
+
+    /** Speaker guard: volume max boost dB, then frequency, limit dB, range dB per band. */
+    boolean setGuard(float boostDb, float[] bands) {
+        float[] v = new float[1 + bands.length];
+        v[0] = boostDb;
+        System.arraycopy(bands, 0, v, 1, bands.length);
+        return set(KEY_GUARD, floats(v));
+    }
+
+    /** The largest speaker guard cut right now, dB; 0 when idle or unsupported. */
+    float guardDb() {
+        float[] f = getFloats(KEY_GUARD_DB, 1);
+        return f == null ? 0f : f[0];
     }
 
     /** in L/R, out L/R peaks, leveler, limiter gain reduction, loudness, content level, IEQ x10. */

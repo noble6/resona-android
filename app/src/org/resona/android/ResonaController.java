@@ -115,6 +115,41 @@ public final class ResonaController {
         apply();
     }
 
+    // --- speaker guard and volume boost (limits from the stock tuning) -------
+
+    public boolean hasSpeakerGuard() { return mTuning != null && mTuning.guard.length > 0; }
+    public boolean isSpeakerGuard() { return mPrefs.getBoolean("speaker_guard", true); }
+    public boolean isVolumeBoost() { return mPrefs.getBoolean("volume_boost", true); }
+
+    public void setSpeakerGuard(boolean on) {
+        mPrefs.edit().putBoolean("speaker_guard", on).apply();
+        apply();
+    }
+
+    public void setVolumeBoost(boolean on) {
+        mPrefs.edit().putBoolean("volume_boost", on).apply();
+        apply();
+    }
+
+    /** The boost the current profile gets on these speakers at full volume, dB. */
+    public float volumeBoostDb() {
+        return hasSpeakerGuard() ? mTuning.volmaxFor(effectiveProfile()) : 0f;
+    }
+
+    private void pushGuard() {
+        if (mEffect == null) return;
+        boolean on = !mComparing && hasSpeakerGuard() && isSpeakerGuard()
+                && mDevice == ResonaPresets.Device.SPEAKER;
+        // The boost only comes with the guard: louder is safe only with the limits
+        float boost = on && isVolumeBoost() ? volumeBoostDb() : 0f;
+        mEffect.setGuard(boost, on ? mTuning.guard : new float[0]);
+    }
+
+    public float guardDb() {
+        ResonaEffect e = mEffect;
+        return e == null ? 0f : e.guardDb();
+    }
+
     private SpeakerTuning.Curve speakerCurve() {
         if (mTuning == null || !isFactoryTuning() || mDevice != ResonaPresets.Device.SPEAKER)
             return null;
@@ -231,6 +266,7 @@ public final class ResonaController {
     public void compare(boolean holding) {
         mComparing = holding;
         if (mEffect != null) mEffect.setParam(ResonaParams.ENABLE, holding ? 0f : 1f);
+        pushGuard(); // the original plays without the boost and the guard too
     }
 
     // --- internals ---------------------------------------------------------
@@ -297,6 +333,7 @@ public final class ResonaController {
             SpeakerTuning.Curve curve = speakerCurve();
             if (curve != null) mEffect.setCorrection(curve.sections);
             mEffect.setParams(params());
+            pushGuard();
             mEffect.setEnabled(true);
         }
         notifyListeners();

@@ -63,6 +63,9 @@ static void *twiddle(void *arg)
         resona_fx_set_param(fx, P_BASS_AMT, (n % 100) / 100.0f);
         resona_fx_set_param(fx, P_HRTF_ON, n & 1);
         resona_fx_set_param(fx, P_HRTF_ANGLE, 10 + (n % 60));
+        static const float guard[] = {844, -8.1f, 12, 4688, -6.7f, 12};
+        resona_fx_set_guard(fx, (n % 7) * 0.5f, guard, n & 1 ? 2 : 0);
+        resona_fx_set_param(fx, P_SYSVOL_DB, -(float)(n % 30));
         float m[RESONA_FX_NMETERS], a[RESONA_FX_SCOPE], b[RESONA_FX_SCOPE];
         resona_fx_meters(fx, m);
         resona_fx_scope(fx, a, b);

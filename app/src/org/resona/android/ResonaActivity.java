@@ -111,7 +111,8 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
             new Thread(() -> {
                 float[] scope = mCtl.isEnabled() ? mCtl.scope() : null;
                 float[] m = mCtl.isEnabled() ? mCtl.meters() : null;
-                runOnUiThread(() -> frame(scope, m));
+                float guard = m != null ? mCtl.guardDb() : 0f;
+                runOnUiThread(() -> frame(scope, m, guard));
             }).start();
             mHandler.postDelayed(this, 33);
         }
@@ -338,13 +339,15 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
         mMainSwitch.setContentDescription(on ? "Resona on" : "Resona off");
     }
 
-    private void frame(float[] scope, float[] m) {
+    private void frame(float[] scope, float[] m, float guard) {
         mSpectrum.update(scope);
         float out = m == null ? 0 : Math.max(m[2], m[3]);
         mPower.tick(out);
         if (m != null) {
+            String g = guard >= 0.1f
+                    ? String.format(Locale.getDefault(), "   Guard -%.1f dB", guard) : "";
             mMeters.setText(String.format(Locale.getDefault(),
-                    "Leveler %+.1f dB   Limiter %.1f dB   Loudness +%.1f dB", m[4], m[5], m[6]));
+                    "Leveler %+.1f dB   Limiter %.1f dB   Loudness +%.1f dB", m[4], m[5], m[6]) + g);
         } else {
             mMeters.setText(mCtl.isEnabled() ? "Play something to see the sound" : "Off");
         }
@@ -449,6 +452,22 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
                             ? "The maker's calibration for these speakers, from the stock Dolby tuning"
                             : "Applies in landscape: the maker tuned only that orientation",
                     mCtl.isFactoryTuning(), (b, v) -> mCtl.setFactoryTuning(v)));
+        }
+        if (mCtl.hasSpeakerGuard() && mCtl.device() == ResonaPresets.Device.SPEAKER) {
+            mHardware.addView(toggle("Speaker guard",
+                    "Holds back the bands where these speakers buzz or distort, only when it "
+                            + "gets loud. Limits from the maker's tuning",
+                    mCtl.isSpeakerGuard(), (b, v) -> {
+                        mCtl.setSpeakerGuard(v);
+                        rebuild();
+                    }));
+            float boost = mCtl.volumeBoostDb();
+            if (mCtl.isSpeakerGuard() && boost > 0f) {
+                mHardware.addView(toggle("Volume boost",
+                        String.format(Locale.getDefault(), "Up to +%.1f dB at the top of the volume "
+                                + "range for this profile, like the stock tuning", boost),
+                        mCtl.isVolumeBoost(), (b, v) -> mCtl.setVolumeBoost(v)));
+            }
         }
         if (out != null && ResonaHardware.bestMixer(am, out, false) != null) {
             mHardware.addView(toggle("Hi-Res output",

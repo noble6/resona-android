@@ -15,6 +15,7 @@
 #include <pthread.h>
 
 #include "resona_fx.h"
+#include "resona_guard.c"
 
 /* Frames per engine call. Larger blocks are split, so process() never allocates. */
 #define FX_BLOCK 1024
@@ -32,6 +33,9 @@ struct resona_fx {
     float params[P_COUNT];
     resona_corr_t corr[NCORR];
     unsigned corr_count;
+    /* Speaker guard after the engine, volume max boost before it */
+    resona_guard guard;
+    guard_config_t guard_cfg;
 };
 
 /* --- engine control block, same protocol as the Linux UI (app/resona/shm.py) --- */
@@ -91,6 +95,7 @@ resona_fx *resona_fx_create(unsigned rate)
         free(fx);
         return NULL;
     }
+    guard_init(&fx->guard, (float)fx->rate);
     return fx;
 }
 
@@ -120,6 +125,8 @@ int resona_fx_set_rate(resona_fx *fx, unsigned rate)
     Resona *old = fx->r;
     fx->r = fresh;
     fx->rate = rate;
+    guard_init(&fx->guard, (float)rate);
+    guard_configure(&fx->guard, &fx->guard_cfg);
     pthread_mutex_unlock(&fx->lock);
     pthread_mutex_unlock(&fx->ctl);
     cleanup(old);
@@ -133,6 +140,7 @@ void resona_fx_reset(resona_fx *fx)
     pthread_mutex_lock(&fx->ctl);
     pthread_mutex_lock(&fx->lock);
     reset_state(fx->r);
+    guard_reset(&fx->guard);
     pthread_mutex_unlock(&fx->lock);
     pthread_mutex_unlock(&fx->ctl);
 }
@@ -188,6 +196,33 @@ int resona_fx_set_correction(resona_fx *fx, const resona_corr_t *sections, unsig
     return 0;
 }
 
+int resona_fx_set_guard(resona_fx *fx, float boost_db, const float *bands, unsigned count)
+{
+    if (count > GUARD_MAX_BANDS || !isfinite(boost_db)) return -1;
+    guard_config_t c = {.boost_db = boost_db, .count = count};
+    for (unsigned k = 0; k < count; k++) {
+        c.band[k].fc = bands[3 * k];
+        c.band[k].limit_db = bands[3 * k + 1];
+        c.band[k].range_db = bands[3 * k + 2];
+        if (!isfinite(c.band[k].fc) || !isfinite(c.band[k].limit_db) || !isfinite(c.band[k].range_db))
+            return -1;
+    }
+    pthread_mutex_lock(&fx->ctl);
+    fx->guard_cfg = c;
+    pthread_mutex_lock(&fx->lock);
+    guard_configure(&fx->guard, &c);
+    pthread_mutex_unlock(&fx->lock);
+    pthread_mutex_unlock(&fx->ctl);
+    return 0;
+}
+
+float resona_fx_guard_db(resona_fx *fx)
+{
+    float v;
+    __atomic_load(&fx->guard.max_gr_db, &v, __ATOMIC_RELAXED);
+    return v;
+}
+
 /* Flush denormals to zero on the audio thread, as the engine does with SSE on x86. */
 #if defined(__aarch64__)
 static inline uint64_t ftz_on(void)
@@ -221,14 +256,18 @@ void resona_fx_process(resona_fx *fx, const float *in, float *out, size_t frames
     }
     uint64_t fpcr = ftz_on();
     Resona *r = fx->r;
+    float sysvol;
+    __atomic_load(&r->shm->params[P_SYSVOL_DB], &sysvol, __ATOMIC_RELAXED);
+    float gain = guard_input_gain(&fx->guard, sysvol);
     for (size_t off = 0; off < frames;) {
         size_t n = frames - off < FX_BLOCK ? frames - off : FX_BLOCK;
         const float *src = in + off * 2;
         for (size_t i = 0; i < n; i++) {
-            fx->in[0][i] = src[2 * i];
-            fx->in[1][i] = src[2 * i + 1];
+            fx->in[0][i] = src[2 * i] * gain;
+            fx->in[1][i] = src[2 * i + 1] * gain;
         }
         run(r, n);
+        guard_process(&fx->guard, fx->out[0], fx->out[1], n, sysvol);
         float *dst = out + off * 2;
         if (accumulate) {
             for (size_t i = 0; i < n; i++) {
