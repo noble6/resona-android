@@ -15,7 +15,10 @@ import android.view.View;
  */
 public class SpectrumView extends View {
     private static final int N = 1024;
-    private static final int BANDS = 64;
+    private static final int BANDS = 72;
+    private static final double FMIN = 40, FMAX = 18000;
+    /** Shown range: TOP_DB at the top (a little headroom over full scale), FLOOR_DB at the bottom. */
+    private static final float TOP_DB = 3f, FLOOR_DB = -84f;
     private final float[] mWindow = new float[N];
     private final float[] mRe = new float[N], mIm = new float[N];
     private final float[] mIn = new float[BANDS], mOut = new float[BANDS];
@@ -37,7 +40,7 @@ public class SpectrumView extends View {
         mStroke.setStrokeWidth(c.getResources().getDisplayMetrics().density * 2f);
         mStroke.setColor(accent);
         mFill.setStyle(Paint.Style.FILL);
-        for (int b = 0; b < BANDS; b++) mIn[b] = mOut[b] = -90;
+        for (int b = 0; b < BANDS; b++) mIn[b] = mOut[b] = FLOOR_DB;
     }
 
     @Override
@@ -56,8 +59,8 @@ public class SpectrumView extends View {
     public void update(float[] scope) {
         if (scope == null || scope.length < 2 * N) {
             for (int b = 0; b < BANDS; b++) {
-                mIn[b] += (-90 - mIn[b]) * 0.15f;
-                mOut[b] += (-90 - mOut[b]) * 0.15f;
+                mIn[b] += (FLOOR_DB - mIn[b]) * 0.15f;
+                mOut[b] += (FLOOR_DB - mOut[b]) * 0.15f;
             }
         } else {
             analyse(scope, 0, mIn);
@@ -66,22 +69,45 @@ public class SpectrumView extends View {
         invalidate();
     }
 
+    private final float[] mBin = new float[N / 2 + 1];
+    private final float[] mRaw = new float[BANDS];
+
     private void analyse(float[] s, int off, float[] bands) {
         for (int i = 0; i < N; i++) {
             mRe[i] = s[off + i] * mWindow[i];
             mIm[i] = 0;
         }
         fft(mRe, mIm);
-        double fMin = 30, fMax = 18000;
+        // dBFS per bin: a full scale sine reads 0 dB (Hann window: |X| = A N / 4)
+        for (int k = 0; k <= N / 2; k++) {
+            double m = Math.sqrt(mRe[k] * mRe[k] + mIm[k] * mIm[k]) * 4.0 / N;
+            mBin[k] = (float) (20 * Math.log10(m + 1e-9));
+        }
+        double fMin = FMIN, fMax = FMAX, binHz = mRate / N;
         for (int b = 0; b < BANDS; b++) {
             double f0 = fMin * Math.pow(fMax / fMin, (double) b / BANDS);
             double f1 = fMin * Math.pow(fMax / fMin, (double) (b + 1) / BANDS);
-            int k0 = Math.max(1, (int) (f0 * N / mRate)), k1 = Math.max(k0 + 1, (int) (f1 * N / mRate));
-            double e = 0;
-            for (int k = k0; k < k1 && k < N / 2; k++) e += mRe[k] * mRe[k] + mIm[k] * mIm[k];
-            float db = (float) (10 * Math.log10(e / (k1 - k0) + 1e-12)) - 20;
-            // fast attack, slow fall, like a meter
-            bands[b] += (db - bands[b]) * (db > bands[b] ? 0.6f : 0.12f);
+            double fc = Math.sqrt(f0 * f1);
+            float db;
+            if ((f1 - f0) < 2 * binHz) {
+                // Narrower than the FFT resolution (the low end): interpolate
+                // between the neighbouring bins instead of repeating one bin
+                double x = fc / binHz;
+                int k = Math.max(1, Math.min(N / 2 - 1, (int) Math.floor(x)));
+                double t = Math.max(0, Math.min(1, x - k));
+                db = (float) (mBin[k] * (1 - t) + mBin[k + 1] * t);
+            } else {
+                int k0 = (int) Math.ceil(f0 / binHz), k1 = Math.min(N / 2, (int) Math.floor(f1 / binHz));
+                db = -120;
+                for (int k = k0; k <= k1; k++) db = Math.max(db, mBin[k]);
+            }
+            mRaw[b] = db;
+        }
+        for (int b = 0; b < BANDS; b++) {
+            // Light smoothing across bands, then meter ballistics over time
+            float l = mRaw[Math.max(0, b - 1)], r = mRaw[Math.min(BANDS - 1, b + 1)];
+            float db = 0.25f * l + 0.5f * mRaw[b] + 0.25f * r;
+            bands[b] += (db - bands[b]) * (db > bands[b] ? 0.55f : 0.14f);
         }
     }
 
@@ -115,31 +141,35 @@ public class SpectrumView extends View {
     }
 
     private float y(float db) {
-        float t = Math.max(0, Math.min(1, (db + 80) / 80f));
+        float t = Math.max(0, Math.min(1, (db - FLOOR_DB) / (TOP_DB - FLOOR_DB)));
         return getHeight() * (1 - t);
+    }
+
+    /** Smooth curve through the band points (quadratic segments through the midpoints). */
+    private void curve(float[] v, float w) {
+        mPath.reset();
+        float px = 0, py = y(v[0]);
+        mPath.moveTo(px, py);
+        for (int b = 1; b < BANDS; b++) {
+            float x = w * b / (BANDS - 1), yy = y(v[b]);
+            mPath.quadTo(px, py, (px + x) / 2, (py + yy) / 2);
+            px = x;
+            py = yy;
+        }
+        mPath.lineTo(px, py);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         float w = getWidth(), h = getHeight();
-        mPath.reset();
-        for (int b = 0; b < BANDS; b++) {
-            float x = w * b / (BANDS - 1);
-            if (b == 0) mPath.moveTo(x, y(mOut[b]));
-            else mPath.lineTo(x, y(mOut[b]));
-        }
+        curve(mOut, w);
         canvas.drawPath(mPath, mStroke);
         mPath.lineTo(w, h);
         mPath.lineTo(0, h);
         mPath.close();
         canvas.drawPath(mPath, mFill);
 
-        mPath.reset();
-        for (int b = 0; b < BANDS; b++) {
-            float x = w * b / (BANDS - 1);
-            if (b == 0) mPath.moveTo(x, y(mIn[b]));
-            else mPath.lineTo(x, y(mIn[b]));
-        }
+        curve(mIn, w);
         canvas.drawPath(mPath, mLine);
     }
 }
