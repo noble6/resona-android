@@ -81,6 +81,11 @@ public final class Type {
         return get(620, 40, 100);
     }
 
+    /** Emphasized labels: selections and actions stand out (M3 Expressive). */
+    public static Typeface emphasized() {
+        return get(760, 60, 100);
+    }
+
     /** Body and summaries. */
     public static Typeface body() {
         return get(400, 0, 100);

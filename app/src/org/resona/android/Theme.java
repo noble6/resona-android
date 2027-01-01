@@ -34,6 +34,17 @@ public final class Theme {
                 .getBoolean("pure_black", false);
     }
 
+    /** The page style: "material" (Material 3 Expressive) or "studio" (the hardware rack). */
+    public static String style(Context c) {
+        return c.getSharedPreferences("resona_look", Context.MODE_PRIVATE)
+                .getString("style", "material");
+    }
+
+    public static void setStyle(Context c, String style) {
+        c.getSharedPreferences("resona_look", Context.MODE_PRIVATE).edit()
+                .putString("style", style).apply();
+    }
+
     public static void set(Context c, String theme, boolean pureBlack) {
         c.getSharedPreferences("resona_look", Context.MODE_PRIVATE).edit()
                 .putString("theme", theme).putBoolean("pure_black", pureBlack).apply();

@@ -27,9 +27,10 @@ import android.widget.TextView;
 public final class Ui {
     private Ui() {}
 
-    // Shape scale (dp)
-    static final float CORNER_S = 8, CORNER_M = 16, CORNER_L = 20, CORNER_XL = 28,
-            CORNER_XXL = 40, CORNER_INNER = 4;
+    // Material 3 Expressive corner scale (dp): small, medium, large, large
+    // increased, extra large, extra large increased, extra extra large
+    static final float CORNER_S = 8, CORNER_M = 12, CORNER_L = 16, CORNER_LI = 20,
+            CORNER_XL = 28, CORNER_XLI = 32, CORNER_XXL = 48, CORNER_INNER = 4;
 
     public static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
@@ -162,7 +163,7 @@ public final class Ui {
 
     public static TextView section(Context c, String s) {
         TextView t = text(c, s, 15, R.color.accent);
-        t.setTypeface(Type.label());
+        t.setTypeface(Type.emphasized());
         t.setPadding(dp(c, 18), dp(c, 32), 0, dp(c, 12));
         return t;
     }

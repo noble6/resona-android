@@ -4,6 +4,8 @@ package org.resona.android;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,7 +18,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 
@@ -25,7 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** Resona: a studio rack. One power key, a profile, and every effect when you want it. */
+/** Resona: one switch, a profile, and every effect when you want it. */
 public class ResonaActivity extends Activity implements ResonaController.Listener {
 
     /** One effect card: an on/off key, sliders, and optional choice chips. */
@@ -91,16 +92,18 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private ResonaController mCtl;
-    private LedKey mPower;
-    private TextView mSubtitle, mStatus;
+    private MorphButton mPower;
+    private LinearLayout mMainSwitch;
+    private M3Switch mMainToggle;
+    private Shape mMainSwitchShape;
+    private TextView mMainLabel;
     private SpectrumView mSpectrum;
-    private VuMeter mVu;
-    private FaderBank mEq;
-    private TextView mLeveler, mLimiter, mLoudness, mGuard;
-    private LinearLayout mProfiles, mEqPresets, mHardware, mEffects;
+    private EqCurveView mEq;
+    private TextView mSubtitle, mMeters;
+    private LinearLayout mProfiles, mEqPresets, mHardware;
+    private Ui.Group mEffects;
     private boolean mResumed;
     private boolean mBuilding;
-    private int mEffectCols = 2;
 
     private final Runnable mFrame = new Runnable() {
         @Override
@@ -125,276 +128,213 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
+        t.setTextColor(Theme.color(this, color));
         t.setTypeface(Type.body());
         return t;
     }
 
-    private LinearLayout.LayoutParams fill() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
-        return lp;
-    }
-
-    /** A rack module: brushed panel, screws, and an engraved title with its LED. */
-    private LinearLayout module(String title, boolean screws) {
-        LinearLayout m = new LinearLayout(this);
-        m.setOrientation(LinearLayout.VERTICAL);
-        m.setBackground(new Gear.Panel(this, screws));
-        int side = screws ? dp(26) : dp(18);
-        m.setPadding(side, dp(16), side, dp(18));
-        if (title != null) {
-            TextView t = Gear.engraved(this, title, 12, Gear.ENGRAVE);
-            t.setPadding(0, 0, 0, dp(12));
-            m.addView(t);
-        }
-        return m;
-    }
-
-    private LedKey key(String label, boolean on, boolean radio, View.OnClickListener l) {
-        LedKey k = new LedKey(this, label);
-        if (radio) k.radio();
-        k.setChecked(on);
-        k.setOnClickListener(l);
-        return k;
-    }
-
-    /** Keys in rows of cols, each row filling the width. */
-    private void keyGrid(LinearLayout into, List<LedKey> keys, int cols) {
-        LinearLayout row = null;
-        for (int i = 0; i < keys.size(); i++) {
-            if (i % cols == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rl.topMargin = i == 0 ? 0 : dp(8);
-                into.addView(row, rl);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            if (i % cols != cols - 1) lp.setMarginEnd(dp(8));
-            row.addView(keys.get(i), lp);
-        }
-        if (row != null) {
-            for (int pad = keys.size() % cols; pad != 0 && pad < cols; pad++) {
-                row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-            }
-        }
-    }
-
-    private ScrollView scroller(LinearLayout col) {
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        sv.setClipToPadding(false);
-        sv.addView(col);
-        return sv;
-    }
-
-    private LinearLayout column() {
+    private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(Ui.rounded(this, R.color.surface, Ui.CORNER_XL));
+        c.setPadding(dp(22), dp(20), dp(22), dp(20));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        c.setLayoutParams(lp);
         return c;
+    }
+
+    private TextView section(String s) {
+        return Ui.section(this, s);
+    }
+
+    /** Themed rounded shape with a ripple; outlineRes 0 = no stroke. */
+    private android.graphics.drawable.Drawable shape(int colorRes, float radiusDp, int outlineRes) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Theme.color(this, colorRes));
+        g.setCornerRadius(dp(radiusDp));
+        if (outlineRes != 0) g.setStroke(dp(1), Theme.color(this, outlineRes));
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(
+                        (Theme.color(this, R.color.text) & 0x00ffffff) | 0x22000000), g, null);
+    }
+
+    private TextView chip(String label, boolean on, View.OnClickListener l) {
+        TextView c = Ui.chip(this, label, on, v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            l.onClick(v);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(6));
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private HorizontalScrollView chipRow(LinearLayout row) {
+        HorizontalScrollView h = new HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        h.addView(row);
+        return h;
     }
 
     @SuppressLint("ClickableViewAccessibility")
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if ("studio".equals(Theme.style(this))) {
+            // the Studio look is its own page
+            Intent i = new Intent(this, StudioActivity.class);
+            if (getIntent() != null && getIntent().getExtras() != null) i.putExtras(getIntent().getExtras());
+            startActivity(i);
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         mCtl = ResonaController.get(this);
-        getWindow().setBackgroundDrawable(new Gear.Rack(this));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setFitsSystemWindows(true);
-        root.setBackground(new Gear.Rack(this));
-        setContentView(root);
-        // light bar icons over the dark rack
-        getWindow().getInsetsController().setSystemBarsAppearance(0,
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-
-        float widthDp = getResources().getConfiguration().screenWidthDp;
-        boolean wide = widthDp >= 900;
-        int gutter = dp(widthDp >= 600 ? 20 : 12);
-
-        // Top: the faceplate with the name, what is playing where, and the power key
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackground(new Gear.Panel(this, true, 0xff2e3136, 0xff1a1c20));
-        top.setPadding(dp(32), dp(14), dp(32), dp(14));
-        LinearLayout names = column();
-        TextView logo = Gear.engraved(this, "Resona", 26, 0xffe9e6df);
-        logo.setLetterSpacing(0.32f);
-        names.addView(logo);
-        mSubtitle = Gear.engraved(this, " ", 10, Gear.ENGRAVE_DIM);
-        mSubtitle.setPadding(dp(2), dp(6), 0, 0);
-        names.addView(mSubtitle);
-        top.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        root.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout col = Ui.page(this, "Resona", " ");
+        mSubtitle = (TextView) col.getTag();
 
         if (!mCtl.available()) {
-            TextView t = Gear.engraved(this, "The Resona effect isn't installed in this build.", 13,
-                    Gear.ENGRAVE_DIM);
-            t.setPadding(gutter, dp(32), gutter, 0);
-            root.addView(t);
+            TextView t = text("The Resona effect isn't installed in this build.", 16, R.color.text_dim);
+            t.setPadding(0, dp(24), 0, 0);
+            col.addView(t);
             return;
         }
 
-        LedKey compare = new LedKey(this, "Hold A/B");
-        compare.led(0xff6fc3ff);
+        // Expanded windows (840dp and up) get two panes: listening on the
+        // left, the effects and the look on the right
+        LinearLayout main = col, side = col;
+        if (getResources().getConfiguration().screenWidthDp >= 840) {
+            LinearLayout panes = new LinearLayout(this);
+            panes.setOrientation(LinearLayout.HORIZONTAL);
+            panes.setBaselineAligned(false);
+            main = new LinearLayout(this);
+            main.setOrientation(LinearLayout.VERTICAL);
+            side = new LinearLayout(this);
+            side.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            lp.setMarginEnd(dp(24));
+            panes.addView(main, lp);
+            panes.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            col.addView(panes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // Main switch (Android Settings style): the plain on/off for Resona
+        mMainSwitch = new LinearLayout(this);
+        mMainSwitch.setOrientation(LinearLayout.HORIZONTAL);
+        mMainSwitch.setGravity(Gravity.CENTER_VERTICAL);
+        mMainSwitch.setMinimumHeight(dp(80));
+        mMainSwitch.setPadding(dp(28), dp(14), dp(20), dp(14));
+        mMainSwitchShape = new Shape(Theme.color(this, R.color.surface_high), dp(Ui.CORNER_XL))
+                .pressed(dp(Ui.CORNER_M))
+                .selected(Theme.color(this, R.color.primary_container), dp(Ui.CORNER_XXL));
+        mMainSwitch.setBackground(Ui.ripple(this, mMainSwitchShape));
+        mMainLabel = text("Use Resona", 22, R.color.text);
+        mMainLabel.setTypeface(Type.headline());
+        mMainSwitch.addView(mMainLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        mMainToggle = new M3Switch(this);
+        mMainToggle.setClickable(false);
+        mMainToggle.setFocusable(false);
+        mMainSwitch.addView(mMainToggle);
+        mMainSwitch.setClickable(true);
+        mMainSwitch.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            mCtl.setEnabled(!mCtl.isEnabled());
+        });
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(12);
+        mlp.bottomMargin = dp(8);
+        main.addView(mMainSwitch, mlp);
+
+        mPower = new MorphButton(this, Theme.color(this, R.color.accent), Theme.color(this, R.color.surface_high),
+                Theme.color(this, R.color.on_accent), Theme.color(this, R.color.text_dim));
+        mPower.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            mCtl.setEnabled(!mCtl.isEnabled());
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.gravity = Gravity.CENTER_HORIZONTAL;
+        plp.topMargin = dp(8);
+        main.addView(mPower, plp);
+
+        TextView compare = text("Hold to compare", 15, R.color.on_secondary_container);
+        compare.setTypeface(Type.label());
+        compare.setGravity(Gravity.CENTER);
+        compare.setMinHeight(dp(48));
+        compare.setBackground(Ui.ripple(this, Ui.morph(this, R.color.secondary_container, 24, 10)));
+        compare.setPadding(dp(24), dp(10), dp(24), dp(10));
         compare.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 mCtl.compare(true);
-                compare.setChecked(true);
-                compare.setText("BYPASS");
+                compare.setText("Original");
             } else if (e.getActionMasked() == MotionEvent.ACTION_UP
                     || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 mCtl.compare(false);
-                compare.setChecked(false);
-                compare.setText("HOLD A/B");
+                compare.setText("Hold to compare");
             }
             return true;
         });
-        compare.setContentDescription("Hold to hear the original");
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cl.setMarginEnd(dp(12));
-        top.addView(compare, cl);
+        clp.gravity = Gravity.CENTER_HORIZONTAL;
+        clp.topMargin = dp(6);
+        main.addView(compare, clp);
 
-        mPower = new LedKey(this, "Power");
-        mPower.led(Gear.GREEN);
-        mPower.setMinWidth(dp(108));
-        mPower.setOnClickListener(v -> mCtl.setEnabled(mPower.isChecked()));
-        top.addView(mPower);
+        LinearLayout spec = card();
+        spec.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        ((LinearLayout.LayoutParams) spec.getLayoutParams()).topMargin = dp(16);
+        mSpectrum = new SpectrumView(this, Theme.color(this, R.color.accent), Theme.color(this, R.color.text_dim));
+        spec.addView(mSpectrum);
+        mMeters = text("", 12, R.color.text_dim);
+        mMeters.setPadding(0, dp(8), 0, 0);
+        spec.addView(mMeters);
+        main.addView(spec);
 
-        // The screen: spectrum on glass, then the engine's own readouts
-        LinearLayout display = module(null, true);
-        LinearLayout glass = column();
-        glass.setBackground(new Gear.Glass(this, true));
-        glass.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout glassHead = new LinearLayout(this);
-        glassHead.addView(Gear.readout(this, "SPECTRUM", 11, Gear.PHOSPHOR_DIM),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        mStatus = Gear.readout(this, "", 11, Gear.PHOSPHOR);
-        glassHead.addView(mStatus);
-        glass.addView(glassHead);
-        mSpectrum = new SpectrumView(this, Gear.PHOSPHOR, Gear.PHOSPHOR_DIM);
-        mSpectrum.setHeightDp(wide ? 190 : 170);
-        LinearLayout.LayoutParams sp = fill();
-        sp.topMargin = dp(8);
-        sp.bottomMargin = dp(4);
-        glass.addView(mSpectrum, sp);
-        LinearLayout readouts = new LinearLayout(this);
-        readouts.setPadding(0, dp(6), 0, 0);
-        mLeveler = readoutCell(readouts, "Leveler");
-        mLimiter = readoutCell(readouts, "Limiter");
-        mLoudness = readoutCell(readouts, "Loudness");
-        mGuard = readoutCell(readouts, "Guard");
-        glass.addView(readouts);
-        display.addView(glass);
+        main.addView(section("Profile"));
+        mProfiles = new LinearLayout(this);
+        mProfiles.setPadding(dp(4), 0, dp(4), 0);
+        main.addView(mProfiles);
 
-        LinearLayout vuMod = module("Output", false);
-        mVu = new VuMeter(this);
-        vuMod.addView(mVu);
+        main.addView(section("Hardware"));
+        mHardware = card();
+        main.addView(mHardware);
 
-        LinearLayout profMod = module("Profile", false);
-        mProfiles = column();
-        profMod.addView(mProfiles);
-
-        LinearLayout eqMod = module("Graphic equalizer", true);
-        mEq = new FaderBank(this);
+        main.addView(section("Equalizer"));
+        LinearLayout eqCard = card();
+        mEq = new EqCurveView(this, Theme.color(this, R.color.accent), Theme.color(this, R.color.graph_grid),
+                Theme.color(this, R.color.text_dim));
         mEq.setListener((gains, done) -> {
             if (done) mCtl.setEq(gains);
             else for (int b = 0; b < 10; b++) mCtl.set("eq" + b, gains[b]);
         });
-        eqMod.addView(mEq);
+        eqCard.addView(mEq);
         mEqPresets = new LinearLayout(this);
-        HorizontalScrollView eqRow = new HorizontalScrollView(this);
-        eqRow.setHorizontalScrollBarEnabled(false);
-        eqRow.addView(mEqPresets);
-        eqRow.setPadding(0, dp(12), 0, 0);
-        eqMod.addView(eqRow);
+        mEqPresets.setPadding(0, dp(16), 0, 0);
+        eqCard.addView(mEqPresets);
+        main.addView(eqCard);
 
-        LinearLayout hwMod = module("Hardware", false);
-        mHardware = column();
-        hwMod.addView(mHardware);
+        side.addView(section("Effects"));
+        mEffects = new Ui.Group(this);
+        side.addView(mEffects);
 
-        mEffects = column();
+        side.addView(section("Appearance"));
+        LinearLayout look = card();
+        look.addView(Appearance.build(this));
+        side.addView(look);
 
-        LedKey about = key("About", false, false, v -> {
-            ((LedKey) v).setChecked(false);
-            showCredits();
-        });
-
-        if (wide) {
-            LinearLayout panes = new LinearLayout(this);
-            panes.setOrientation(LinearLayout.HORIZONTAL);
-            root.addView(panes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-            LinearLayout left = column(), right = column();
-            left.setPadding(gutter, gutter, gutter / 2, gutter);
-            right.setPadding(gutter / 2, gutter, gutter, gutter);
-            left.addView(display, fill());
-            left.addView(vuMod, fill());
-            left.addView(profMod, fill());
-            left.addView(hwMod, fill());
-            left.addView(about, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            right.addView(eqMod, fill());
-            right.addView(rackLabel());
-            right.addView(mEffects, fill());
-            float rightDp = widthDp * 0.56f;
-            mEffectCols = rightDp >= 620 ? 2 : 1;
-            panes.addView(scroller(left), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 44));
-            panes.addView(scroller(right), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 56));
-        } else {
-            LinearLayout col = column();
-            col.setPadding(gutter, gutter, gutter, gutter);
-            col.addView(display, fill());
-            if (widthDp >= 600) {
-                // meters and the profile keys side by side under the screen
-                LinearLayout pair = new LinearLayout(this);
-                pair.setBaselineAligned(false);
-                LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
-                a.setMarginEnd(dp(12));
-                pair.addView(vuMod, a);
-                pair.addView(profMod, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-                col.addView(pair, fill());
-            } else {
-                col.addView(vuMod, fill());
-                col.addView(profMod, fill());
-            }
-            col.addView(eqMod, fill());
-            col.addView(hwMod, fill());
-            col.addView(rackLabel());
-            col.addView(mEffects, fill());
-            col.addView(about, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            mEffectCols = widthDp >= 600 ? 2 : 1;
-            root.addView(scroller(col), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        }
-    }
-
-    private TextView rackLabel() {
-        TextView t = Gear.engraved(this, "Effects rack", 12, Gear.ENGRAVE_DIM);
-        t.setPadding(dp(4), dp(6), 0, dp(10));
-        return t;
-    }
-
-    private TextView readoutCell(LinearLayout into, String label) {
-        LinearLayout c = column();
-        c.addView(Gear.readout(this, label.toUpperCase(Locale.ROOT), 9, Gear.PHOSPHOR_DIM));
-        TextView v = Gear.readout(this, "--", 15, Gear.PHOSPHOR);
-        v.setPadding(0, dp(4), 0, 0);
-        c.addView(v);
-        into.addView(c, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        return v;
+        TextView credits = Ui.tonalButton(this, "About and credits", v -> showCredits());
+        side.addView(credits);
     }
 
     @Override
@@ -404,7 +344,8 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
         mResumed = true;
         mCtl.addListener(this);
         rebuild();
-        updatePower();
+        mPower.setOn(mCtl.isEnabled(), false);
+        updateMainSwitch();
         mHandler.post(mFrame);
     }
 
@@ -419,32 +360,39 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
     @Override
     public void onResonaChanged() {
         if (mBuilding) return;
-        updatePower();
+        mPower.setOn(mCtl.isEnabled(), true);
+        updateMainSwitch();
         requestRebuild();
     }
 
-    private void updatePower() {
+    private final Runnable mRebuild = this::rebuild;
+
+    /** Rebuild after the current touch: a view must not go away inside its own event. */
+    private void requestRebuild() {
+        mHandler.removeCallbacks(mRebuild);
+        mHandler.post(mRebuild);
+    }
+
+    private void updateMainSwitch() {
         boolean on = mCtl.isEnabled();
-        mPower.setChecked(on);
-        mPower.setContentDescription(on ? "Resona on" : "Resona off");
+        mMainToggle.setChecked(on);
+        mMainLabel.setText(on ? "Use Resona" : "Resona is off");
+        mMainLabel.setTextColor(Theme.color(this, on ? R.color.on_primary_container : R.color.text));
+        mMainSwitch.setSelected(on);
+        mMainSwitch.setContentDescription(on ? "Resona on" : "Resona off");
     }
 
     private void frame(float[] scope, float[] m, float guard) {
         mSpectrum.update(scope);
-        boolean on = mCtl.isEnabled();
-        mVu.update(m == null ? 0 : m[2], m == null ? 0 : m[3], on);
+        float out = m == null ? 0 : Math.max(m[2], m[3]);
+        mPower.tick(out);
         if (m != null) {
-            mLeveler.setText(String.format(Locale.ROOT, "%+.1f dB", m[4]));
-            mLimiter.setText(String.format(Locale.ROOT, "%.1f dB", m[5]));
-            mLoudness.setText(String.format(Locale.ROOT, "%+.1f dB", m[6]));
-            mGuard.setText(guard >= 0.1f ? String.format(Locale.ROOT, "-%.1f dB", guard) : "idle");
-            mStatus.setText("LIVE");
+            String g = guard >= 0.1f
+                    ? String.format(Locale.getDefault(), "   Guard -%.1f dB", guard) : "";
+            mMeters.setText(String.format(Locale.getDefault(),
+                    "Leveler %+.1f dB   Limiter %.1f dB   Loudness +%.1f dB", m[4], m[5], m[6]) + g);
         } else {
-            mLeveler.setText("--");
-            mLimiter.setText("--");
-            mLoudness.setText("--");
-            mGuard.setText("--");
-            mStatus.setText(on ? "WAITING FOR AUDIO" : "STANDBY");
+            mMeters.setText(mCtl.isEnabled() ? "Play something to see the sound" : "Off");
         }
     }
 
@@ -456,89 +404,63 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
         }
     }
 
-    private final Runnable mRebuild = this::rebuild;
-
-    /**
-     * Rebuilds on the next pass, never in the middle of a touch: the view that
-     * changed something is one of those the rebuild replaces.
-     */
-    private void requestRebuild() {
-        mHandler.removeCallbacks(mRebuild);
-        mHandler.post(mRebuild);
-    }
-
     /** Re-reads every value from the controller (profile, device or effect changed). */
     private void rebuild() {
         mBuilding = true;
         String prof = mCtl.profile(), eff = mCtl.effectiveProfile();
-        mSubtitle.setText((deviceName() + "  /  "
-                + (ResonaPresets.AUTO.equals(prof) ? "Auto: " + eff : prof)).toUpperCase(Locale.ROOT));
+        mSubtitle.setText(deviceName() + "  ·  "
+                + (ResonaPresets.AUTO.equals(prof) ? "Auto: " + eff : prof));
+        ResonaPresets.Profile p = ResonaPresets.PROFILES.get(eff);
+        mPower.setLobes(p == null ? 9 : p.petals);
 
         mProfiles.removeAllViews();
-        List<LedKey> keys = new ArrayList<>();
-        keys.add(key(ResonaPresets.AUTO, ResonaPresets.AUTO.equals(prof), true,
-                v -> mCtl.setProfile(ResonaPresets.AUTO)));
-        for (Map.Entry<String, ResonaPresets.Profile> e : ResonaPresets.PROFILES.entrySet()) {
-            String name = e.getKey();
-            LedKey k = key(name, name.equals(prof), true, v -> mCtl.setProfile(name));
-            k.setOnLongClickListener(v -> {
+        List<String> names = new ArrayList<>();
+        names.add(ResonaPresets.AUTO);
+        names.addAll(ResonaPresets.PROFILES.keySet());
+        String[] labels = names.toArray(new String[0]);
+        ButtonGroup pg = new ButtonGroup(this, labels, names.indexOf(prof), false,
+                i -> mCtl.setProfile(labels[i]));
+        for (int i = 1; i < labels.length; i++) {
+            ResonaPresets.Profile pp = ResonaPresets.PROFILES.get(labels[i]);
+            String name = labels[i];
+            pg.getChildAt(i).setOnLongClickListener(v -> {
                 blurDialog(new AlertDialog.Builder(this).setTitle(name)
-                        .setMessage(e.getValue().description).setPositiveButton("OK", null));
+                        .setMessage(pp.description).setPositiveButton("OK", null));
                 return true;
             });
-            keys.add(k);
         }
-        keyGrid(mProfiles, keys, 3);
+        mProfiles.addView(pg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         float[] gains = new float[10];
         for (int b = 0; b < 10; b++) gains[b] = mCtl.get("eq" + b);
         mEq.setGains(gains);
         mEqPresets.removeAllViews();
-        for (Map.Entry<String, float[]> e : ResonaPresets.EQ.entrySet()) {
-            boolean match = java.util.Arrays.equals(e.getValue(), gains);
-            LedKey k = key(e.getKey(), match, true, v -> mCtl.setEq(e.getValue()));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMarginEnd(dp(8));
-            mEqPresets.addView(k, lp);
-        }
+        String[] eqNames = ResonaPresets.EQ.keySet().toArray(new String[0]);
+        int eqSel = -1;
+        for (int i = 0; i < eqNames.length; i++)
+            if (java.util.Arrays.equals(ResonaPresets.EQ.get(eqNames[i]), gains)) eqSel = i;
+        mEqPresets.addView(new ButtonGroup(this, eqNames, eqSel, false,
+                i -> mCtl.setEq(ResonaPresets.EQ.get(eqNames[i]))),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
         buildHardware();
 
         mEffects.removeAllViews();
-        List<View> mods = new ArrayList<>();
         for (Fx fx : EFFECTS) {
             if (fx.headphonesOnly && mCtl.device() != ResonaPresets.Device.HEADPHONES) continue;
-            mods.add(effectModule(fx));
-        }
-        LinearLayout row = null;
-        for (int i = 0; i < mods.size(); i++) {
-            if (i % mEffectCols == 0) {
-                row = new LinearLayout(this);
-                row.setBaselineAligned(false);
-                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rl.bottomMargin = dp(12);
-                mEffects.addView(row, rl);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1);
-            if (i % mEffectCols != mEffectCols - 1) lp.setMarginEnd(dp(12));
-            row.addView(mods.get(i), lp);
-        }
-        if (row != null && mods.size() % mEffectCols != 0) {
-            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, mEffectCols - mods.size() % mEffectCols));
+            mEffects.addView(effectCard(fx));
         }
         mBuilding = false;
     }
 
     private LinearLayout row(String label, String value) {
         LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(0, dp(5), 0, dp(5));
-        TextView l = Gear.engraved(this, label, 10, Gear.ENGRAVE_DIM);
-        r.addView(l, new LinearLayout.LayoutParams(dp(128), ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView v = text(value, 14, Gear.ENGRAVE);
+        r.setPadding(0, dp(3), 0, dp(3));
+        TextView l = text(label, 14, R.color.text_dim);
+        r.addView(l, new LinearLayout.LayoutParams(dp(120), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView v = text(value, 14, R.color.text);
         r.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         return r;
     }
@@ -548,14 +470,16 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, dp(14), 0, 0);
-        LinearLayout texts = column();
-        TextView tt = Gear.engraved(this, title, 11, Gear.ENGRAVE);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView tt = text(title, 17, R.color.text);
+        tt.setTypeface(Type.title());
         texts.addView(tt);
-        TextView td = text(desc, 13, Gear.ENGRAVE_DIM);
-        td.setPadding(0, dp(5), dp(12), 0);
+        TextView td = text(desc, 14, R.color.text_dim);
+        td.setPadding(0, dp(2), dp(8), 0);
         texts.addView(td);
         r.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        LedKey sw = new LedKey(this, "On");
+        M3Switch sw = new M3Switch(this);
         sw.setChecked(on);
         sw.setOnCheckedChangeListener(l);
         r.addView(sw);
@@ -598,24 +522,12 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
             }
         }
         if (mCtl.device() == ResonaPresets.Device.SPEAKER && ClearSpeaker.speaker(this) != null) {
-            LinearLayout cs = new LinearLayout(this);
-            cs.setGravity(Gravity.CENTER_VERTICAL);
-            cs.setPadding(0, dp(14), 0, 0);
-            LinearLayout texts = column();
-            texts.addView(Gear.engraved(this, "Clear speaker", 11, Gear.ENGRAVE));
-            TextView state = text(ClearSpeaker.running() ? "Running, tap to stop"
-                    : "A low tone that pushes out dust and water", 13, Gear.ENGRAVE_DIM);
-            state.setPadding(0, dp(5), dp(12), 0);
-            texts.addView(state);
-            cs.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            LedKey go = new LedKey(this, "Run");
-            go.led(0xff6fc3ff);
-            go.setChecked(ClearSpeaker.running());
-            go.setOnClickListener(v -> {
-                go.setChecked(ClearSpeaker.running());
-                clearSpeaker(state);
-            });
-            cs.addView(go);
+            LinearLayout cs = row("Clear speaker", "");
+            TextView state = (TextView) cs.getChildAt(1);
+            state.setText(ClearSpeaker.running() ? "Stop" : "Start");
+            state.setTextColor(Theme.color(this, R.color.accent));
+            cs.setClickable(true);
+            cs.setOnClickListener(v -> clearSpeaker(state));
             mHardware.addView(cs);
         }
         if (out != null && ResonaHardware.bestMixer(am, out, false) != null) {
@@ -652,113 +564,73 @@ public class ResonaActivity extends Activity implements ResonaController.Listene
                         + "ears. The volume goes back afterwards.")
                 .setPositiveButton("Start", (d, w) -> {
                     boolean ok = ClearSpeaker.start(this, left -> state.setText(
-                            left > 0 ? left + " s left, tap Run to stop" : "Done"));
+                            left > 0 ? left + " s, tap to stop" : "Start"));
                     if (!ok) state.setText("Disconnect headphones first");
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    /** One rack module: LED and name, an on key, a knob per setting, and keys for the modes. */
-    private View effectModule(Fx fx) {
-        boolean on = mCtl.get(fx.onKey) > 0.5f;
-        LinearLayout c = module(null, true);
-
+    private View effectCard(Fx fx) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(22), dp(20), dp(22), dp(20));
+        c.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        LedDot dot = new LedDot(this, on);
-        head.addView(dot, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        TextView t = Gear.engraved(this, fx.title, 13, on ? 0xfff0ede6 : Gear.ENGRAVE);
-        t.setPadding(dp(8), 0, dp(8), 0);
-        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        LedKey sw = new LedKey(this, on ? "On" : "Off");
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = text(fx.title, 19, R.color.text);
+        t.setTypeface(Type.title());
+        texts.addView(t);
+        TextView d = text(fx.desc, 14, R.color.text_dim);
+        d.setPadding(0, dp(3), dp(12), 0);
+        texts.addView(d);
+        head.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        M3Switch sw = new M3Switch(this);
+        boolean on = mCtl.get(fx.onKey) > 0.5f;
         sw.setChecked(on);
-        sw.setContentDescription(fx.title);
         sw.setOnCheckedChangeListener((b, v) -> {
             mCtl.set(fx.onKey, v ? 1f : 0f);
             requestRebuild();
         });
         head.addView(sw);
         c.addView(head);
+        if (!on) return c;
 
-        TextView d = text(fx.desc, 12.5f, Gear.ENGRAVE_DIM);
-        d.setPadding(0, dp(8), 0, dp(4));
-        c.addView(d);
-
-        LinearLayout knobs = new LinearLayout(this);
-        knobs.setGravity(Gravity.CENTER_HORIZONTAL);
-        float[] base = ResonaPresets.params(mCtl.effectiveProfile(), mCtl.device());
         for (Object[] s : fx.sliders) {
             String key = (String) s[0];
             float min = (Float) s[2], max = (Float) s[3];
-            Knob k = new Knob(this);
-            k.setRange((String) s[1], min, max, max > 2 ? "°" : "%");
-            k.setValue((mCtl.get(key) - min) / (max - min));
-            int idx = ResonaParams.index(key);
-            if (base != null && idx >= 0) k.setDefault((base[idx] - min) / (max - min));
-            k.setEnabled(on);
-            k.setListener((v, done) -> {
+            TextView label = text((String) s[1], 14, R.color.text_dim);
+            label.setTypeface(Type.label());
+            label.setPadding(0, dp(14), 0, 0);
+            c.addView(label);
+            M3Slider bar = new M3Slider(this);
+            bar.setValue((mCtl.get(key) - min) / (max - min));
+            bar.setListener((v, done) -> {
                 mCtl.set(key, min + (max - min) * v);
                 if (done) requestRebuild();
             });
-            LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            kl.topMargin = dp(8);
-            knobs.addView(k, kl);
+            c.addView(bar);
         }
-        // a lone knob keeps a knob's width instead of stretching across
-        if (fx.sliders.size() == 1) knobs.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        c.addView(knobs);
-
         if (fx.chips != null) {
-            List<LedKey> modes = new ArrayList<>();
             int cur = Math.round(mCtl.get(fx.chipsKey));
-            for (int i = 0; i < fx.chips.length; i++) {
-                final int idx = i;
-                LedKey k = key(fx.chips[i], i == cur, true, v -> {
-                    mCtl.set(fx.chipsKey, idx);
-                    requestRebuild();
-                });
-                k.setEnabled(on);
-                k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-                k.setLetterSpacing(0.06f);
-                k.setMinWidth(0);
-                k.setPadding(dp(4), k.getPaddingTop(), dp(4), k.getPaddingBottom());
-                modes.add(k);
-            }
-            LinearLayout grid = column();
-            grid.setPadding(0, dp(10), 0, 0);
-            keyGrid(grid, modes, modes.size());
-            c.addView(grid);
+            ButtonGroup modes = new ButtonGroup(this, fx.chips, cur, true, i -> {
+                mCtl.set(fx.chipsKey, i);
+                requestRebuild();
+            });
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mp.topMargin = dp(16);
+            c.addView(modes, mp);
         }
         boolean changed = mCtl.overridden(fx.onKey) || mCtl.overridden(fx.chipsKey == null ? "-" : fx.chipsKey);
         for (Object[] s : fx.sliders) changed |= mCtl.overridden((String) s[0]);
         if (changed) {
-            LedKey reset = key("Reset to profile", false, false, v -> mCtl.reset(fx.prefix));
-            reset.led(0xff6fc3ff);
-            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rl.topMargin = dp(12);
-            c.addView(reset, rl);
+            c.addView(Ui.tonalButton(this, "Reset to profile", v -> mCtl.reset(fx.prefix)));
         }
         return c;
-    }
-
-    /** The round status LED in a module's corner. */
-    private static final class LedDot extends View {
-        private final android.graphics.Paint mP = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final boolean mOn;
-
-        LedDot(android.content.Context c, boolean on) {
-            super(c);
-            mOn = on;
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas c) {
-            Gear.led(c, getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) * 0.22f,
-                    Gear.AMBER, mOn, mP);
-        }
     }
 
     /** Dialogs float over a blurred page. */
