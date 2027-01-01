@@ -28,6 +28,7 @@ public class SpectrumView extends View {
     private final Path mPath = new Path();
     private final int mAccent;
     private float mRate = 48000;
+    private float mHeightDp = 150;
 
     public SpectrumView(Context c, int accent, int dim) {
         super(c);
@@ -39,6 +40,9 @@ public class SpectrumView extends View {
         mStroke.setStyle(Paint.Style.STROKE);
         mStroke.setStrokeWidth(c.getResources().getDisplayMetrics().density * 2f);
         mStroke.setColor(accent);
+        // phosphor: the output curve glows a little on the screen
+        mStroke.setShadowLayer(c.getResources().getDisplayMetrics().density * 6, 0, 0,
+                (accent & 0x00ffffff) | 0x99000000);
         mFill.setStyle(Paint.Style.FILL);
         for (int b = 0; b < BANDS; b++) mIn[b] = mOut[b] = FLOOR_DB;
     }
@@ -52,7 +56,13 @@ public class SpectrumView extends View {
     @Override
     protected void onMeasure(int w, int h) {
         setMeasuredDimension(MeasureSpec.getSize(w),
-                (int) (getResources().getDisplayMetrics().density * 150));
+                (int) (getResources().getDisplayMetrics().density * mHeightDp));
+    }
+
+    /** Height in dp; 150 unless set. */
+    public void setHeightDp(float dp) {
+        mHeightDp = dp;
+        requestLayout();
     }
 
     /** scope: SCOPE input samples then SCOPE output samples. */
